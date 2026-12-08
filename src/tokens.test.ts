@@ -310,7 +310,7 @@ describe('sign-in with a personal access token', () => {
   it('issues the grant to a per-person user with the token name in props', async () => {
     await signIn(await createToken('Kari'))
     await signIn(await createToken('Ola'))
-    const api = getOAuthRoles(BASE).authServer.getOAuthApi(env)
+    const api = getOAuthRoles(BASE, env).authServer.getOAuthApi(env)
     const grantKeys = (await env.OAUTH_KV!.list({ prefix: 'grant:' })).keys.map((k) => k.name)
     const userIds = new Set(grantKeys.map((k) => k.split(':')[1]))
     expect(userIds.size).toBe(2)
@@ -347,7 +347,7 @@ describe('revocation', () => {
 
   it('rejects grants from the old shared-secret sign-in (no token name in props)', async () => {
     const clientId = await registerClient()
-    const api = getOAuthRoles(BASE).authServer.getOAuthApi(env)
+    const api = getOAuthRoles(BASE, env).authServer.getOAuthApi(env)
     const authRequest = await api.parseAuthRequest(new Request(await authorizeUrl(clientId)))
     const { redirectTo } = await api.completeAuthorization({
       request: authRequest,

@@ -7,6 +7,13 @@ compatibility_date = "2026-11-01"
 # It also keeps the MCP upload_image tool's server-side fetch on the public internet.
 compatibility_flags = ["nodejs_compat", "global_fetch_strictly_public"]
 
+# Hosts. The worker answers on both; neither replaces the other.
+# workers_dev must stay explicit: once `routes` is set, wrangler turns the
+# workers.dev address off unless told otherwise — and existing connectors,
+# personal MCP sign-ins and the Studio plugins all use it.
+workers_dev = true
+routes = [{ pattern = "imagebank.nimlasmedia.com", custom_domain = true }]
+
 [[r2_buckets]]
 binding = "R2_BUCKET"
 bucket_name = "bildebank"
@@ -26,6 +33,9 @@ binding = "IMAGES"
 
 [vars]
 ENVIRONMENT = "production"
-# Optional: pin the public origin (issuer + MCP resource URL) — needed only if a
-# custom domain is put in front of the worker. Defaults to the request's origin.
-# PUBLIC_ORIGIN = "https://bildebank.example.com"
+# Every host above. Links the worker generates use the host a request came in on;
+# this list only makes OAuth tokens for /mcp valid on all hosts (a token issued
+# via one address works on the other). Add a host here when adding a route.
+OAUTH_ORIGINS = "https://bildebank.filipkronstad.workers.dev,https://imagebank.nimlasmedia.com"
+# Do not set PUBLIC_ORIGIN while the worker has more than one host: it pins one
+# origin for all of them, and /mcp on the other host would stop working.

@@ -75,25 +75,58 @@ const roles = new Map<string, OAuthRoles>()
 /**
  * The issuer and resource must be canonical URLs fixed at construction, and the
  * worker's URL isn't known until a request arrives — so the roles are built on
- * first use per origin. PUBLIC_ORIGIN pins it (set it once a custom domain is in
- * front of the worker); otherwise the request's own origin is used, which on
- * workers.dev and `wrangler dev` is the URL the client connected to.
+ * first use per origin. The request's own origin is used: the worker answers on
+ * several hosts (workers.dev and a Custom Domain), and each host is its own
+ * issuer, so OAuth discovery and links always match the URL the client used.
+ * PUBLIC_ORIGIN pins one origin for every host; leave it unset while the worker
+ * has more than one host, or /mcp on the other host stops matching its resource.
  */
 export function publicOrigin(request: Request, env: Env): string {
   const configured = typeof env.PUBLIC_ORIGIN === 'string' ? env.PUBLIC_ORIGIN.trim() : ''
-  return (configured || new URL(request.url).origin).replace(/\/+$/, '').toLowerCase()
+  return normalizeOrigin(configured || new URL(request.url).origin)
 }
 
-export function getOAuthRoles(origin: string): OAuthRoles {
-  const cached = roles.get(origin)
-  if (cached) return cached
+const normalizeOrigin = (origin: string) => origin.trim().replace(/\/+$/, '').toLowerCase()
 
+/**
+ * Every origin whose OAuth tokens are honoured on `origin`. For a host listed in
+ * OAUTH_ORIGINS (comma-separated), that is every listed host; any other origin
+ * (`wrangler dev`, preview URLs) only honours its own. Grants, tokens and clients
+ * all live in the one OAUTH_KV namespace, so a token issued on one host is a valid
+ * record on the other; this list is what lets the audience check accept it too.
+ */
+export function sharedOrigins(origin: string, env: Pick<Env, 'OAUTH_ORIGINS'>): string[] {
+  const listed = (typeof env.OAUTH_ORIGINS === 'string' ? env.OAUTH_ORIGINS : '')
+    .split(',')
+    .map(normalizeOrigin)
+    .filter((o) => {
+      try {
+        return o !== '' && new URL(o).origin === o
+      } catch {
+        return false
+      }
+    })
+  return listed.includes(origin) ? [...new Set([origin, ...listed])] : [origin]
+}
+
+export function getOAuthRoles(origin: string, env: Pick<Env, 'OAUTH_ORIGINS'>): OAuthRoles {
   const resource = `${origin}${MCP_PATH}`
+  // This host's resource first, then the other hosts' (same worker, same data).
+  const allResources = sharedOrigins(origin, env).map((o) => `${o}${MCP_PATH}`)
+  const cacheKey = allResources.join(' ')
+  const cached = roles.get(cacheKey)
+  if (cached) return cached
+  const otherResources = allResources.filter((r) => r !== resource)
 
   const authServer = new OAuthAuthorizationServer<Env>({
     issuer: origin,
-    resources: [resource],
+    // Declaring every host's resource lets this token endpoint refresh a grant
+    // that was made on another host (its audience stays that host's resource).
+    resources: allResources,
     defaultResource: resource,
+    // Grants from before resource binding: bound to this host, as when it was
+    // the only resource.
+    legacyGrantResource: resource,
     authorizeEndpoint: AUTHORIZE_PATH,
     tokenEndpoint: TOKEN_PATH,
     // Both registration styles Claude uses: DCR (RFC 7591) and Client ID
@@ -134,13 +167,21 @@ export function getOAuthRoles(origin: string): OAuthRoles {
     // before personal tokens (no tokenName in props), gets a 401. The access
     // level comes from the same lookup, not from the grant, so a change made
     // with set-access applies on the next request.
+    //
+    // A token issued on another host (audience = that host's /mcp) is accepted
+    // here too and reported with this host's audience, which the library
+    // requires: both hosts are the same worker serving the same data.
     validateToken: (env) => async (res, token) => {
-      const result = await authServer.validateToken(res, token, env)
+      let result = await authServer.validateToken(res, token, env)
+      for (const other of otherResources) {
+        if (result) break
+        result = await authServer.validateToken(other, token, env)
+      }
       if (!result || !env.OAUTH_KV) return null
       const record = await resolveTokenGrant(env.OAUTH_KV, result.props)
       if (!record) return null
       const props = (result.props ?? {}) as Record<string, unknown>
-      return { ...result, props: { ...props, access: accessOf(record) } }
+      return { ...result, audience: res, props: { ...props, access: accessOf(record) } }
     },
     handler: {
       fetch(request, env, ctx) {
@@ -163,7 +204,7 @@ export function getOAuthRoles(origin: string): OAuthRoles {
   })
 
   const created = { origin, resource, authServer, resourceServer }
-  roles.set(origin, created)
+  roles.set(cacheKey, created)
   return created
 }
 
@@ -216,7 +257,7 @@ export async function handleOAuthAndMcp(
     )
   }
 
-  const { authServer, resourceServer } = getOAuthRoles(publicOrigin(request, env))
+  const { authServer, resourceServer } = getOAuthRoles(publicOrigin(request, env), env)
   if (resource) return resourceServer.fetch(request, env, ctx)
   if (authorize) return handleAuthorize(request, env, authServer.getOAuthApi(env))
   return authServer.fetch(request, env, ctx)

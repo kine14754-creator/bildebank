@@ -13,6 +13,22 @@ the MCP server at `/mcp`.
 | `/mcp`          | OAuth 2.1 (sign in with a personal access token) | MCP server for Claude |
 | `/upload/<token>` | the token in the link (from `create_upload_link`) | `GET`: upload page in the browser. `POST`: one file (multipart field `file`), used by the page or by Claude directly |
 
+### Hosts
+
+The worker answers on two addresses, both permanent, the same in every way:
+
+- `https://bildebank.filipkronstad.workers.dev` — the original address
+- `https://imagebank.nimlasmedia.com` — Custom Domain (zone `nimlasmedia.com`)
+
+Both are set in `wrangler.toml` (`workers_dev = true` plus `routes`; without the explicit
+`workers_dev`, adding a route would switch the workers.dev address off). Links the worker
+generates — image `url`/`webpUrl`, upload links, OAuth and MCP metadata — use the host the
+request came in on. The database stores R2 keys, not URLs. The same `API_SECRET` and personal
+MCP tokens work on both, and an OAuth sign-in made on one host is accepted on the other: the
+hosts listed in `OAUTH_ORIGINS` (`wrangler.toml`) share tokens. Hosts not listed there
+(`wrangler dev`, preview URLs) only accept their own. When adding a host, add it to both
+`routes` and `OAUTH_ORIGINS`, and leave `PUBLIC_ORIGIN` unset.
+
 ## Development
 
 ```bash
@@ -183,13 +199,14 @@ with a free monthly allowance).
 ### Add it to Claude
 
 - **claude.ai / Desktop:** Customize → Connectors → **Add custom connector**. URL:
-  `https://bildebank.filipkronstad.workers.dev/mcp` (the exact URL, including `/mcp`). Leave
+  `https://imagebank.nimlasmedia.com/mcp` or `https://bildebank.filipkronstad.workers.dev/mcp`
+  (the exact URL, including `/mcp`; existing connectors on either can stay as they are). Leave
   the OAuth client settings on the default. Click **Add**, then **Connect**, and paste your
   personal access token on the sign-in page.
 - **Claude Code:**
 
   ```bash
-  claude mcp add --transport http --scope user bildebank https://bildebank.filipkronstad.workers.dev/mcp
+  claude mcp add --transport http --scope user bildebank https://imagebank.nimlasmedia.com/mcp
   ```
 
   Then run `/mcp` in Claude Code → `bildebank` → **Authenticate** and paste your personal
@@ -198,5 +215,5 @@ with a free monthly allowance).
 Ask the Bildebank admin for a token first. If you were connected before personal tokens were
 introduced, disconnect and connect again with your token.
 
-If the worker moves behind a custom domain, set `PUBLIC_ORIGIN` under `[vars]` in
-`wrangler.toml` and re-add the connector with the new URL — tokens are bound to the URL.
+A connector added with one address keeps working; there is no need to re-add it with the
+other (see [Hosts](#hosts)).

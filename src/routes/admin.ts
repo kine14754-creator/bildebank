@@ -70,7 +70,7 @@ adminRoutes.patch('/:name', async (c) => {
 
 adminRoutes.delete('/:name', async (c) => {
   const record = await deleteToken(c.env.OAUTH_KV!, c.req.param('name'))
-  const api = getOAuthRoles(publicOrigin(c.req.raw, c.env)).authServer.getOAuthApi(c.env)
+  const api = getOAuthRoles(publicOrigin(c.req.raw, c.env), c.env).authServer.getOAuthApi(c.env)
   const revokedGrants = await revokeAllGrants(api, userIdFor(record))
   return c.json({ name: record.name, revokedGrants })
 })
